@@ -207,7 +207,8 @@ class EditSessionsNotifier extends Notifier<Map<String, EditSession>> {
   }
 
   /// Replace the bytes of the watched version in place (non-compliance only;
-  /// the server 409s otherwise).
+  /// the server 409s otherwise). Duplicate-bytes 409 is retried with force,
+  /// as in [uploadAsNewVersion].
   Future<void> replaceFile(String uuid) async {
     final s = state[uuid];
     if (s == null) return;
@@ -215,8 +216,15 @@ class EditSessionsNotifier extends Notifier<Map<String, EditSession>> {
     final api = ref.read(apiProvider);
     try {
       final bytes = await File(s.filePath).readAsBytes();
-      await api.replaceVersionFile(uuid, s.versionNumber,
-          MultipartFile.fromBytes(bytes, filename: s.fileName));
+      try {
+        await api.replaceVersionFile(uuid, s.versionNumber,
+            MultipartFile.fromBytes(bytes, filename: s.fileName));
+      } on ApiException catch (e) {
+        if (!e.isDuplicateFile) rethrow;
+        await api.replaceVersionFile(uuid, s.versionNumber,
+            MultipartFile.fromBytes(bytes, filename: s.fileName),
+            force: true);
+      }
       state = {
         ...state,
         uuid: s.copyWith(phase: EditPhase.watching, checksum: _hash(bytes)),

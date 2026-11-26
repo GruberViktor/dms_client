@@ -282,11 +282,11 @@ class ApiClient {
   /// Replace the bytes of version [number] in place.
   /// 409 compliance_locked when the document is in compliance mode.
   Future<DocumentVersion> replaceVersionFile(
-      String uuid, int number, MultipartFile file) async {
+      String uuid, int number, MultipartFile file, {bool force = false}) async {
     final res = await _request(
       'PUT',
       '/documents/$uuid/versions/$number/file',
-      data: FormData.fromMap({'file': file}),
+      data: FormData.fromMap({'file': file, if (force) 'force': 'true'}),
     );
     return DocumentVersion.fromJson(_asMap(res.data));
   }

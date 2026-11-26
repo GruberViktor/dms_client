@@ -318,7 +318,11 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.isDuplicateFile) {
-        _showVersionDuplicateDialog(e, picked);
+        _showVersionDuplicateDialog(
+          e,
+          picked,
+          (f) => _uploadNewVersion(file: f, force: true),
+        );
       } else {
         if (e.isForbidden) _recordDenied('upload_version');
         showSnack(context, e.detail);
@@ -330,7 +334,11 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
 
   /// Same bytes exist already; a retry must re-read the file since a
   /// MultipartFile stream can only be consumed once.
-  void _showVersionDuplicateDialog(ApiException e, MultipartFile sent) {
+  void _showVersionDuplicateDialog(
+    ApiException e,
+    MultipartFile sent,
+    void Function(MultipartFile) retryForced,
+  ) {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -368,7 +376,7 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           FilledButton.tonal(
             onPressed: () {
               Navigator.pop(context);
-              _uploadNewVersion(file: sent.clone(), force: true);
+              retryForced(sent.clone());
             },
             child: const Text('Trotzdem hochladen'),
           ),
@@ -699,8 +707,12 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
   }
 
   /// Replace bytes in place — never offered in compliance mode (spec §3).
-  Future<void> _replaceFile(DocumentVersion v) async {
-    final picked = await _pickMultipart();
+  Future<void> _replaceFile(
+    DocumentVersion v, {
+    MultipartFile? file,
+    bool force = false,
+  }) async {
+    final picked = file ?? await _pickMultipart();
     if (picked == null || !mounted) return;
     // §7 "replace resets release": warn when approvals plausibly apply. The
     // effective mode is resolved client-side and only feeds this warning —
@@ -711,37 +723,40 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           _doc!.documentType,
         ) !=
         'none';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Datei der Version ${v.number} ersetzen?'),
-        content: Text(
-          'Die gespeicherte Datei wird an Ort und Stelle überschrieben. '
-          'Um den Verlauf zu erhalten, laden Sie stattdessen eine neue '
-          'Version hoch.'
-          '${approvalGated && !v.isPending ? '\n\nDieser Typ erfordert eine '
-                    'Freigabe: Die ersetzte Version fällt zurück auf „wartet auf '
-                    'Freigabe“, und das Dokument zeigt bis zur erneuten Freigabe '
-                    'wieder den zuvor freigegebenen Inhalt.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Abbrechen'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Ersetzen'),
-          ),
-        ],
-      ),
-    );
+    // a forced retry was already confirmed before the duplicate dialog
+    final confirmed = force
+        ? true
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text('Datei der Version ${v.number} ersetzen?'),
+              content: Text(
+                'Die gespeicherte Datei wird an Ort und Stelle überschrieben. '
+                'Um den Verlauf zu erhalten, laden Sie stattdessen eine neue '
+                'Version hoch.'
+                '${approvalGated && !v.isPending ? '\n\nDieser Typ erfordert eine '
+                          'Freigabe: Die ersetzte Version fällt zurück auf „wartet auf '
+                          'Freigabe“, und das Dokument zeigt bis zur erneuten Freigabe '
+                          'wieder den zuvor freigegebenen Inhalt.' : ''}',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Abbrechen'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Ersetzen'),
+                ),
+              ],
+            ),
+          );
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
       final replaced = await ref
           .read(apiProvider)
-          .replaceVersionFile(_doc!.uuid, v.number, picked);
+          .replaceVersionFile(_doc!.uuid, v.number, picked, force: force);
       if (mounted) {
         showSnack(
           context,
@@ -757,6 +772,12 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
       if (!mounted) return;
       if (e.isComplianceLocked) {
         _showComplianceDialog();
+      } else if (e.isDuplicateFile) {
+        _showVersionDuplicateDialog(
+          e,
+          picked,
+          (f) => _replaceFile(v, file: f, force: true),
+        );
       } else {
         if (e.isForbidden) _recordDenied('upload_version');
         showSnack(context, e.detail);
