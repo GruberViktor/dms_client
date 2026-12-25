@@ -56,7 +56,7 @@ Options:
   --draft          create the release unpublished
   --prerelease     mark the release as a prerelease
   --skip-build     do not run flutter build, reuse build/ output
-  --universal-apk  one fat APK instead of per-ABI APKs
+  --universal-apk  one APK for all ABIs instead of arm64-v8a only
   --retag          move an existing tag to HEAD (force pushes the tag)
   --allow-dirty    permit an unclean working tree
   --allow-downloaded
@@ -189,7 +189,7 @@ if [ "$DO_BUILD" -eq 1 ]; then
     if [ "$UNIVERSAL_APK" -eq 1 ]; then
         flutter build apk --release
     else
-        flutter build apk --release --split-per-abi
+        flutter build apk --release --split-per-abi --target-platform android-arm64
     fi
 else
     warn "skipping build, using existing build/ output"
@@ -239,7 +239,7 @@ if [ "$UNIVERSAL_APK" -eq 1 ]; then
     cp "$APK_DIR/app-release.apk" "$DIST_DIR/dms_client-$VERSION-android.apk"
     found_apk=1
 else
-    for abi in arm64-v8a armeabi-v7a x86_64; do
+    for abi in arm64-v8a; do
         src="$APK_DIR/app-$abi-release.apk"
         if [ -f "$src" ]; then
             check_apk_version "$src"
@@ -276,9 +276,8 @@ Uninstall with \`./install.sh --uninstall\`.
 
 **Android**
 
-Install the APK matching your device — \`arm64-v8a\` for essentially every
-phone from the last several years. Sideloading requires allowing installs
-from unknown sources.
+Install the \`arm64-v8a\` APK. Sideloading requires allowing installs from
+unknown sources.
 EOF
 fi
 
