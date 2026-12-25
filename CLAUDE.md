@@ -42,6 +42,24 @@ token) in flutter_secure_storage.
   `document_editing` events (dropped after `expires_in` unless repeated),
   shown by `widgets/editors_banner.dart` on detail + edit screens. Notice
   only — the server does not lock.
+- `lib/src/state/markdown_editor.dart` — the open Markdown files
+  (`MarkdownFile`: text controller, base version + checksum, saved text), one
+  per document, shown as tabs by `screens/editor_screen.dart` in the "Editor"
+  tab (always in the rail; in the bottom bar only while files are open).
+  Saving reloads the document, then offers new version / overwrite with the
+  rules of the round-trip banner and warns when the base version is outdated.
+  New files: arrow next to "Hochladen" → `UploadScreen(newMarkdown: true)`
+  uploads `# <title>` as version 1 and opens it.
+  Files survive an expired session (same user logs in again → still open).
+  `confirmDiscardChanges` guards logout, self-update and window close
+  (`AppLifecycleListener.onExitRequested` in `main.dart`, desktop only).
+- `lib/src/widgets/markdown_controller.dart` — live styling: a
+  `TextEditingController` whose `buildTextSpan` draws markup at almost zero
+  size except in the line of the cursor. The spans must keep exactly the
+  length of the text (a `WidgetSpan` counts as one character). Inline base64
+  pictures are swapped for `bild:<hash>` on load and restored on save.
+  "Bild einfügen" converts a file with `util/embedded_image.dart` (JPEG, at
+  most 1200 px wide, target 150 KB; small PNG/JPEG/GIF stay unchanged).
 - `lib/src/state/deep_links.dart` — `luvi-dms://doc/<uuid>` and
   `luvi-dms://<tab>` links via `app_links`; `HomeScreen` switches tab / pushes
   the detail (a link received before login waits). Linux: the runner is single
@@ -116,14 +134,12 @@ token) in flutter_secure_storage.
   `…/versions/{n}/view/pdf` (needs only `view`, logged as a view, seek Ranges
   deduped server-side); only an explicit Download/open-externally action may
   call `…/download` or `…/download/pdf` (needs `download`, logged as one).
-- Detail-screen preview: PDFs (and odt/ods/docx/xlsx/drawio via `…/view/pdf`) render
-  in-app with pdfrx/pdfium — real text layer, select/copy. Markdown
-  (`isMarkdown()` — extension decides, libmagic sniffs `.md` as `text/plain`)
-  renders with flutter_markdown_plus from `Document.content`: the extractor
-  stores text files verbatim, so the extracted text *is* the source and no
-  extra request is made. Because `content` is document-level it only covers
-  the effective released version — a pending markdown proposal falls through
-  to the icon. Other formats, and PDF fetch failures, use the server preview
+  Exception: the Markdown editor loads the source through `…/download`.
+- Detail-screen preview: PDFs (and odt/ods/docx/xlsx/drawio/md via `…/view/pdf`) render
+  in-app with pdfrx/pdfium — real text layer, select/copy. Markdown likewise:
+  the server renders it with its `md-template` document and 404s without it,
+  or when the stored mime type is still `text/plain` (files stored before the
+  server knew `text/markdown`). Other formats, and PDF fetch failures, use the server preview
   images (`/preview/?size=thumb|preview&page=N`, token header); 404 →
   mime-type icon fallback. List thumbnails always use the server previews.
   Preview URLs never change across edits (server sends no-cache + ETag), so
@@ -156,7 +172,7 @@ Notifications & watches hand-off implemented: Inbox tab with polled unread
 badge, watch bells on document detail + type-tree nodes (a type watch covers
 the subtree), @-mention autocomplete in the comment composer (`can_view:
 false` users struck through), mention tokens styled in comment bodies.
-odt/ods/docx/xlsx/drawio versions can be fetched as PDF
+odt/ods/docx/xlsx/drawio/md versions can be fetched as PDF
 (`…/versions/{n}/download/pdf`) via the pdf icon on list cards, the detail
 top bar, and version rows; PDF originals get the icon too for a uniform UI
 (the route serves them as-is — `hasPdfRendition`). Note the

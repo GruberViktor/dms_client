@@ -5,7 +5,6 @@ import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../util/open_file.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -13,8 +12,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../models/models.dart';
+import '../state/deep_links.dart';
 import '../state/document_feed.dart';
 import '../state/edit_sessions.dart';
+import '../state/markdown_editor.dart';
 import '../state/permissions.dart';
 import '../state/session.dart';
 import '../state/watches.dart';
@@ -30,6 +31,14 @@ class DocumentDetailScreen extends ConsumerStatefulWidget {
   final String uuid;
 
   const DocumentDetailScreen({super.key, required this.uuid});
+
+  static String routeName(String uuid) => 'doc/$uuid';
+
+  /// Named, so that a link does not open a document on top of itself.
+  static Route<void> route(String uuid) => MaterialPageRoute(
+    settings: RouteSettings(name: routeName(uuid)),
+    builder: (_) => DocumentDetailScreen(uuid: uuid),
+  );
 
   @override
   ConsumerState<DocumentDetailScreen> createState() =>
@@ -665,6 +674,39 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
     }
   }
 
+  /// Markdown is edited in the app, in the "Editor" tab.
+  Future<void> _editMarkdown(DocumentVersion v) async {
+    setState(() => _busy = true);
+    try {
+      final opened = await ref
+          .read(markdownEditorProvider.notifier)
+          .open(_doc!, v);
+      ref
+          .read(pendingDeepLinkProvider.notifier)
+          .open(Uri.parse('luvi-dms://editor'));
+      if (mounted && !opened) {
+        showSnack(
+          context,
+          'Dieses Dokument ist bereits mit nicht gespeicherten Änderungen '
+          'geöffnet.',
+        );
+      }
+    } on ApiException catch (e) {
+      if (e.isForbidden) _recordDenied('download');
+      if (mounted) showSnack(context, e.detail);
+    } on FormatException {
+      if (mounted) {
+        showSnack(
+          context,
+          'Die Datei ist nicht UTF-8-kodiert und kann hier nicht bearbeitet '
+          'werden.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _editUploadNewVersion() async {
     final pendingBefore = _doc!.latestPendingVersion?.number;
     try {
@@ -800,6 +842,16 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
       _changeDebounce?.cancel();
       _changeDebounce = Timer(const Duration(milliseconds: 500), _load);
     });
+    // Saved in the editor tab: do not depend on the feed for our own change.
+    ref.listen(
+      markdownEditorProvider.select((s) {
+        final f = s.file(widget.uuid);
+        return f == null ? null : (f.versionNumber, f.checksum);
+      }),
+      (previous, next) {
+        if (previous != null && next != null) _load();
+      },
+    );
     final doc = _doc;
     if (_error != null) {
       return Scaffold(
@@ -877,6 +929,7 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
           onDragFile: _busy ? null : _dragSpec,
           onDragError: _onDownloadError,
           onOpenEdit: (_busy || !_isDesktop) ? null : _openAndEdit,
+          onEditMarkdown: (_busy || !canUpload) ? null : _editMarkdown,
           onUploadVersion: (_busy || !canUpload)
               ? null
               : () => _uploadNewVersion(),
@@ -941,23 +994,11 @@ class _DocumentDetailScreenState extends ConsumerState<DocumentDetailScreen> {
       ],
     );
 
-    // PDFs (and office/draw.io via server-side conversion) render in-app
+    // PDFs (and office/draw.io/Markdown, converted by the server) render in-app
     // with a real text layer; everything else uses the server preview
     // images.
-    // Markdown has neither a PDF rendition nor server preview images, but the
-    // extractor stores text files verbatim — so `content` *is* the source.
-    // It belongs to the effective (released) version, hence only that one is
-    // rendered; a pending proposal falls through to the icon fallback.
-    final markdownSource =
-        previewVersion != null &&
-            previewVersion.number == current?.number &&
-            isMarkdown(previewVersion.mimeType, previewVersion.originalFilename)
-        ? (doc.content ?? '')
-        : null;
     final previewBody = previewVersion == null
         ? const SizedBox.shrink()
-        : markdownSource != null && markdownSource.trim().isNotEmpty
-        ? _MarkdownPreview(source: markdownSource)
         : hasPdfRendition(previewVersion.mimeType)
         ? _PdfPreview(
             api: ref.read(apiProvider),
@@ -1891,6 +1932,7 @@ class _VersionsCard extends StatelessWidget {
   final FileDragSpec Function(DocumentVersion)? onDragFile;
   final void Function(Object error) onDragError;
   final void Function(DocumentVersion)? onOpenEdit;
+  final void Function(DocumentVersion)? onEditMarkdown;
   final VoidCallback? onUploadVersion;
   final void Function(DocumentVersion)? onReplaceFile;
   final void Function(DocumentVersion)? onHide;
@@ -1908,6 +1950,7 @@ class _VersionsCard extends StatelessWidget {
     required this.onDragFile,
     required this.onDragError,
     required this.onOpenEdit,
+    required this.onEditMarkdown,
     required this.onUploadVersion,
     required this.onReplaceFile,
     required this.onHide,
@@ -2044,7 +2087,14 @@ class _VersionsCard extends StatelessWidget {
                             : () => onRelease!(v),
                       ),
                     if (!v.isHidden) ...[
-                      if (onOpenEdit != null)
+                      if (isMarkdown(v.mimeType, v.originalFilename)) ...[
+                        if (onEditMarkdown != null)
+                          IconButton(
+                            tooltip: 'Bearbeiten',
+                            icon: const Icon(Icons.edit_document, size: 20),
+                            onPressed: () => onEditMarkdown!(v),
+                          ),
+                      ] else if (onOpenEdit != null)
                         IconButton(
                           tooltip:
                               'Öffnen & bearbeiten (Änderungen überwachen)',
@@ -2143,111 +2193,6 @@ class _VersionsCard extends StatelessWidget {
 /// zoom. Native PDFs load their original bytes; office/draw.io go through
 /// the server's on-the-fly PDF conversion. If the fetch fails we fall back to
 /// the server-rendered preview images.
-/// Rendered Markdown preview. The source is the extracted text of the
-/// version (text files are stored verbatim by the extractor), so this costs
-/// no extra request and is not audited as a second view.
-class _MarkdownPreview extends StatelessWidget {
-  final String source;
-
-  const _MarkdownPreview({required this.source});
-
-  Future<void> _openLink(BuildContext context, String? href) async {
-    final uri = href == null ? null : Uri.tryParse(href);
-    // Only absolute web/mail links: relative links point into the document
-    // set, which has no in-app route.
-    if (uri == null ||
-        !const {'http', 'https', 'mailto'}.contains(uri.scheme)) {
-      return;
-    }
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Link konnte nicht geöffnet werden: $href')),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Markdown(
-        data: source,
-        selectable: true,
-        padding: const EdgeInsets.all(20),
-        onTapLink: (text, href, title) => _openLink(context, href),
-        // Relative image paths have no meaning here (the file lives in object
-        // storage), so only absolute web images are fetched — anything else
-        // shows its alt text instead of an asset-loading error.
-        imageBuilder: (uri, title, alt) =>
-            uri.scheme == 'http' || uri.scheme == 'https'
-            ? Image.network(
-                uri.toString(),
-                errorBuilder: (context, e, st) => _MarkdownImageStub(alt: alt),
-              )
-            : _MarkdownImageStub(alt: alt ?? uri.toString()),
-        styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
-          p: theme.textTheme.bodyMedium,
-          code: theme.textTheme.bodySmall?.copyWith(
-            fontFamily: 'monospace',
-            backgroundColor: scheme.surfaceContainerHighest,
-          ),
-          codeblockDecoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          blockquoteDecoration: BoxDecoration(
-            color: scheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          horizontalRuleDecoration: BoxDecoration(
-            border: Border(top: BorderSide(color: scheme.outlineVariant)),
-          ),
-          tableBorder: TableBorder.all(color: scheme.outlineVariant),
-          a: TextStyle(
-            color: scheme.primary,
-            decoration: TextDecoration.underline,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MarkdownImageStub extends StatelessWidget {
-  final String? alt;
-
-  const _MarkdownImageStub({this.alt});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          Icons.image_not_supported_outlined,
-          size: 18,
-          color: scheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            (alt ?? '').isEmpty ? 'Bild' : alt!,
-            style: TextStyle(color: scheme.onSurfaceVariant),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _PdfPreview extends StatefulWidget {
   final ApiClient api;
   final String uuid;

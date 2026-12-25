@@ -5,11 +5,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../state/app_update.dart';
 import '../state/deep_links.dart';
 import '../state/editors.dart';
+import '../state/markdown_editor.dart';
 import '../state/notifications.dart';
 import '../state/session.dart';
 import 'admin/admin_screen.dart';
 import 'document_detail_screen.dart';
 import 'document_list_screen.dart';
+import 'editor_screen.dart';
 import 'inbox_screen.dart';
 import 'index_browser_screen.dart';
 import 'notifications_screen.dart';
@@ -27,6 +29,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _updating = false;
 
   Future<void> _installUpdate(String tarball) async {
+    if (!await confirmDiscardChanges(context, ref) || !mounted) return;
     setState(() => _updating = true);
     try {
       await installLinuxUpdate(tarball); // exits the app on success
@@ -59,6 +62,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     'inbox': 'Eingang',
     'notifications': 'Posteingang',
     'admin': 'Verwaltung',
+    'editor': 'Editor',
   };
 
   @override
@@ -81,11 +85,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (i < 0) return;
     setState(() => _tab = i);
     if (uri.host == 'doc' && uri.pathSegments.isNotEmpty) {
-      _navKey(label!).currentState?.push(
-        MaterialPageRoute(
-          builder: (_) => DocumentDetailScreen(uuid: uri.pathSegments.first),
-        ),
-      );
+      final uuid = uri.pathSegments.first;
+      final navigator = _navKey(label!).currentState;
+      String? shown;
+      navigator?.popUntil((route) {
+        shown = route.settings.name;
+        return true; // only look at the top route
+      });
+      if (shown != DocumentDetailScreen.routeName(uuid)) {
+        navigator?.push(DocumentDetailScreen.route(uuid));
+      }
     }
   }
 
@@ -110,6 +119,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: const Icon(Icons.notifications_outlined),
     );
     final hasInbox = ref.watch(inboxAvailableProvider).value ?? false;
+    final openFiles = ref.watch(markdownEditorProvider).files;
     final destinations = [
       // Search lives in the document list itself.
       (
@@ -141,6 +151,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           label: 'Verwaltung',
           root: const AdminScreen(),
         ),
+      // Last, so that it does not shift the other tabs. The narrow bottom
+      // bar has little space: there only while files are open.
+      if (wide || openFiles.isNotEmpty)
+        (
+          // Badge: files with unsaved changes.
+          icon: ListenableBuilder(
+            listenable: Listenable.merge([
+              for (final f in openFiles) f.controller,
+            ]),
+            builder: (_, _) {
+              final unsaved = openFiles.where((f) => f.isChanged).length;
+              return Badge.count(
+                count: unsaved,
+                isLabelVisible: unsaved > 0,
+                child: const Icon(Icons.edit_note),
+              );
+            },
+          ),
+          label: 'Editor',
+          root: const EditorScreen(),
+        ),
     ];
     if (_tab >= destinations.length) _tab = 0;
     _labels = [for (final d in destinations) d.label];
@@ -159,7 +190,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       tooltip:
           'Abmelden${session != null ? ' (${session.user.username})' : ''}',
       icon: const Icon(Icons.logout),
-      onPressed: () => ref.read(sessionProvider.notifier).logout(),
+      onPressed: () => confirmLogout(context, ref),
     );
 
     final body = IndexedStack(

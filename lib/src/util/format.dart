@@ -48,8 +48,8 @@ String formatBytes(int bytes) {
 bool isPdfMime(String? mime) => (mime ?? '').contains('application/pdf');
 
 /// Formats the server converts on the fly for `…/view/pdf` and
-/// `…/download/pdf`: odt/ods, docx/xlsx (LibreOffice) and draw.io diagrams
-/// — mirrors the server's `CONVERTED_MIMES`. Anything else 404s there.
+/// `…/download/pdf`: odt/ods, docx/xlsx (LibreOffice), draw.io diagrams and
+/// Markdown (company template; 404 while that is missing) — mirrors the server's `CONVERTED_MIMES`. Anything else 404s there.
 /// Substring match: servers may append parameters (e.g. `; charset=binary`).
 bool canDownloadAsPdf(String? mime) {
   final m = mime ?? '';
@@ -57,15 +57,16 @@ bool canDownloadAsPdf(String? mime) {
       m.contains('officedocument.spreadsheetml.sheet') ||
       m.contains('opendocument.text') ||
       m.contains('opendocument.spreadsheet') ||
-      m.contains('vnd.jgraph.mxfile');
+      m.contains('vnd.jgraph.mxfile') ||
+      m.contains('text/markdown');
 }
 
-/// Markdown source we can render in-app from the extracted text.
-/// libmagic sniffs `.md` as `text/plain` far more often than `text/markdown`,
-/// so the filename decides and the mime only has to be textual (or unknown,
-/// e.g. while a version row carries no mime yet).
+/// Markdown source we can render and edit in-app. The server types it as
+/// `text/markdown`; files stored before it did so are `text/plain`, so there
+/// the filename decides and the mime only has to be textual (or unknown).
 bool isMarkdown(String? mime, String? filename) {
   final m = mime ?? '';
+  if (m.contains('text/markdown')) return true;
   if (m.isNotEmpty && !m.startsWith('text/')) return false;
   final n = (filename ?? '').toLowerCase();
   return n.endsWith('.md') ||

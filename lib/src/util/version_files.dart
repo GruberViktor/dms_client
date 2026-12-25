@@ -72,7 +72,7 @@ bool _sameBytes(List<int> a, List<int> b) {
 
 /// What dragging [v] out hands over: its PDF rendition wherever the server
 /// has one ([canDownloadAsPdf]; PDF originals are already PDFs), the
-/// original otherwise — there is no PDF to give for e.g. Markdown or images.
+/// original otherwise — there is no PDF to give for e.g. images.
 FileDragSpec dragSpecFor(ApiClient api, String uuid, DocumentVersion v) {
   final asPdf = canDownloadAsPdf(v.mimeType);
   return FileDragSpec(

@@ -5,7 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// until `HomeScreen` consumes it. Kept alive from app start so a link that
 /// arrives on the login screen is applied once the user is logged in.
 /// Targets: `luvi-dms://doc/<uuid>` (document detail) and `luvi-dms://<tab>`
-/// with tab = documents | indexes | inbox | notifications | admin.
+/// with tab = documents | indexes | inbox | notifications | admin | editor.
+/// [open] applies such a link from inside the app.
 class PendingDeepLink extends Notifier<Uri?> {
   @override
   Uri? build() {
@@ -14,6 +15,8 @@ class PendingDeepLink extends Notifier<Uri?> {
     ref.onDispose(sub.cancel);
     return null;
   }
+
+  void open(Uri uri) => state = uri;
 
   void clear() => state = null;
 }

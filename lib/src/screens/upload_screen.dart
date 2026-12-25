@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,6 +11,8 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../api/api_client.dart';
 import '../models/models.dart';
+import '../state/deep_links.dart';
+import '../state/markdown_editor.dart';
 import '../state/permissions.dart';
 import '../state/session.dart';
 import '../util/format.dart';
@@ -25,7 +28,15 @@ class UploadScreen extends ConsumerStatefulWidget {
   /// pre-selected so the user only has to fill in the metadata.
   final PickedFile? initialFile;
 
-  const UploadScreen({super.key, this.initialTypeSlug, this.initialFile});
+  /// Create a Markdown file instead of choosing one; it opens in the editor.
+  final bool newMarkdown;
+
+  const UploadScreen({
+    super.key,
+    this.initialTypeSlug,
+    this.initialFile,
+    this.newMarkdown = false,
+  });
 
   @override
   ConsumerState<UploadScreen> createState() => _UploadScreenState();
@@ -153,8 +164,30 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// The new file holds the title as heading: the server refuses empty files.
+  PickedFile _newMarkdownFile() {
+    final title = _titleCtrl.text.trim();
+    return PickedFile(
+      filename: '${title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_')}.md',
+      bytes: utf8.encode('# $title\n\n'),
+    );
+  }
+
+  /// Best effort: the document exists already. If this fails, its page is
+  /// shown and the user can open the editor there.
+  Future<bool> _openInEditor(String uuid) async {
+    try {
+      final doc = await ref.read(apiProvider).document(uuid);
+      return await ref
+          .read(markdownEditorProvider.notifier)
+          .open(doc, doc.versions.first);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _submit({bool force = false}) async {
-    if (_file == null) {
+    if (_file == null && !widget.newMarkdown) {
       showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -177,18 +210,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     try {
       final api = ref.read(apiProvider);
       final doc = await api.uploadDocument(
-        file: _file!.toMultipart(),
+        file: (widget.newMarkdown ? _newMarkdownFile() : _file!).toMultipart(),
         title: _titleCtrl.text.trim(),
         documentType: _typeSlug!,
         documentDate: _documentDate,
         notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
         metadata: _metaCtrl.createPayload(),
-        force: force,
+        // Two new files with the same title are identical at first.
+        force: force || widget.newMarkdown,
       );
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
-        builder: (_) => DocumentDetailScreen(uuid: doc.uuid),
-      ));
+      final inEditor = widget.newMarkdown && await _openInEditor(doc.uuid);
+      if (!mounted) return;
+      if (inEditor) {
+        ref
+            .read(pendingDeepLinkProvider.notifier)
+            .open(Uri.parse('luvi-dms://editor'));
+      }
+      Navigator.of(context)
+          .pushReplacement(DocumentDetailScreen.route(doc.uuid));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -276,7 +316,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _typeSlug != null ? mergedMetadataFields(bySlug, _typeSlug!) : null;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Dokument hochladen')),
+      appBar: AppBar(title: Text(widget.newMarkdown
+              ? 'Neue Markdown-Datei'
+              : 'Dokument hochladen')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
@@ -286,6 +328,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 // --- File source ---
+                if (!widget.newMarkdown) ...[
                 Card(
                   margin: EdgeInsets.zero,
                   child: Padding(
@@ -334,6 +377,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                ],
 
                 // --- Type ---
                 DropdownButtonFormField<String>(
@@ -423,8 +467,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.upload_file),
-                  label: const Text('Hochladen'),
+                      : Icon(widget.newMarkdown
+                          ? Icons.edit_note
+                          : Icons.upload_file),
+                  label: Text(
+                      widget.newMarkdown ? 'Erstellen & bearbeiten' : 'Hochladen'),
                 ),
                 const SizedBox(height: 24),
               ],

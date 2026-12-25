@@ -41,6 +41,7 @@ void main() {
       expect(isMarkdown('text/plain', 'notes.md'), isTrue);
       expect(isMarkdown('text/markdown', 'README.MARKDOWN'), isTrue);
       expect(isMarkdown('text/plain', 'notes.mkd'), isTrue);
+      expect(isMarkdown('text/markdown', 'notes'), isTrue);
       // version rows without a mime (all versions hidden) still count
       expect(isMarkdown(null, 'notes.md'), isTrue);
     });

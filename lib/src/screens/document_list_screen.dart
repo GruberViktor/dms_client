@@ -20,6 +20,7 @@ import '../widgets/document_card.dart';
 import '../widgets/sort_control.dart';
 import '../widgets/type_tree.dart';
 import 'document_detail_screen.dart';
+import 'editor_screen.dart';
 import 'upload_screen.dart';
 
 class DocumentFilters {
@@ -335,6 +336,18 @@ class _DocumentListScreenState extends ConsumerState<DocumentListScreen> {
     );
   }
 
+  Future<void> _openUpload({bool newMarkdown = false}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => UploadScreen(
+          initialTypeSlug: _filters.typeSlug,
+          newMarkdown: newMarkdown,
+        ),
+      ),
+    );
+    _reload();
+  }
+
   Future<void> _uploadDropped(File file) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -424,7 +437,7 @@ class _DocumentListScreenState extends ConsumerState<DocumentListScreen> {
                 PopupMenuButton<String>(
                   onSelected: (v) {
                     if (v == 'logout') {
-                      ref.read(sessionProvider.notifier).logout();
+                      confirmLogout(context, ref);
                     }
                   },
                   itemBuilder: (context) => const [
@@ -493,18 +506,45 @@ class _DocumentListScreenState extends ConsumerState<DocumentListScreen> {
               ],
             ),
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            icon: const Icon(Icons.upload_file),
-            label: const Text('Hochladen'),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      UploadScreen(initialTypeSlug: _filters.typeSlug),
+          // One button in two parts: upload, and a menu for the alternative.
+          floatingActionButton: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloatingActionButton.extended(
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.horizontal(
+                    left: Radius.circular(16),
+                  ),
                 ),
-              );
-              _reload();
-            },
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Hochladen'),
+                onPressed: _openUpload,
+              ),
+              const SizedBox(width: 1),
+              MenuAnchor(
+                menuChildren: [
+                  MenuItemButton(
+                    leadingIcon: const Icon(Icons.edit_note),
+                    onPressed: () => _openUpload(newMarkdown: true),
+                    child: const Text('Neue Markdown-Datei'),
+                  ),
+                ],
+                builder: (context, menu, _) => SizedBox(
+                  width: 40,
+                  child: FloatingActionButton(
+                    heroTag: null, // the default tag is taken by "Hochladen"
+                    tooltip: 'Weitere Möglichkeiten',
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.horizontal(
+                        right: Radius.circular(16),
+                      ),
+                    ),
+                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    child: const Icon(Icons.arrow_drop_down),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -876,7 +916,7 @@ class _DocumentListScreenState extends ConsumerState<DocumentListScreen> {
   Future<void> _openDocument(String uuid) async {
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (_) => DocumentDetailScreen(uuid: uuid)));
+    ).push(DocumentDetailScreen.route(uuid));
     // Archive state etc. may have changed.
     _reload();
   }
