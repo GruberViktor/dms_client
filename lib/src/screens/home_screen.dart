@@ -222,53 +222,65 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               // One row: MaterialBanner moves two actions onto a second line.
               Material(
                 color: Theme.of(context).colorScheme.primaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.system_update_outlined),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'LUVI Docs ${update.version} ist verfügbar.',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (_updating)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                // Keeps the row below the status bar of the phone.
+                child: SafeArea(
+                  bottom: false,
+                  minimum: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.system_update_outlined),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'LUVI Docs ${update.version} ist verfügbar.',
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        )
-                      else if (update.tarball case final tarball?)
-                        FilledButton(
-                          onPressed: () => _installUpdate(tarball),
-                          child: const Text('Aktualisieren'),
-                        )
-                      else
-                        FilledButton(
-                          onPressed: () => launchUrl(
-                            Uri.parse(update.url),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          child: const Text('Herunterladen'),
                         ),
-                      IconButton(
-                        tooltip: 'Später',
-                        icon: const Icon(Icons.close),
-                        onPressed: () =>
-                            setState(() => _updateDismissed = true),
-                      ),
-                    ],
+                        if (_updating)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12),
+                            child: SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        else if (update.tarball case final tarball?)
+                          FilledButton(
+                            onPressed: () => _installUpdate(tarball),
+                            child: const Text('Aktualisieren'),
+                          )
+                        else
+                          FilledButton(
+                            onPressed: () => launchUrl(
+                              Uri.parse(update.url),
+                              mode: LaunchMode.externalApplication,
+                            ),
+                            child: const Text('Herunterladen'),
+                          ),
+                        IconButton(
+                          tooltip: 'Später',
+                          icon: const Icon(Icons.close),
+                          onPressed: () =>
+                              setState(() => _updateDismissed = true),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              Expanded(child: tabs),
+              // The banner already covers the status bar area. The Builder
+              // supplies the MediaQuery of the Scaffold body.
+              Expanded(
+                child: Builder(
+                  builder: (context) => MediaQuery.removePadding(
+                    context: context,
+                    removeTop: true,
+                    child: tabs,
+                  ),
+                ),
+              ),
             ],
           );
 
